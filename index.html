@@ -1,0 +1,338 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Image to Voice Assistant</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #edf1ff;
+    text-align: center;
+    padding: 25px;
+}
+.container {
+    max-width: 600px;
+    margin: auto;
+    background: white;
+    padding: 25px;
+    border-radius: 15px;
+    box-shadow: 0 4px 15px #bbb;
+}
+h1 { color: #303090; }
+input { margin: 20px; }
+img {
+    max-width: 280px;
+    max-height: 280px;
+    display: none;
+    margin: 20px auto;
+    border-radius: 12px;
+}
+button {
+    background: #303090;
+    color: white;
+    padding: 12px 20px;
+    border: none;
+    border-radius: 8px;
+    margin: 8px;
+    cursor: pointer;
+}
+button:disabled {
+    background: gray;
+    cursor: not-allowed;
+}
+#result {
+    font-size: 22px;
+    color: green;
+    font-weight: bold;
+    margin: 20px;
+}
+.bar {
+    background: #ddd;
+    height: 15px;
+    border-radius: 10px;
+    overflow: hidden;
+}
+.fill {
+    height: 100%;
+    background: #303090;
+}
+.prediction {
+    text-align: left;
+    margin: 15px 0;
+}
+#status { color: #444; }
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>AI Image to Voice Assistant</h1>
+
+<p>Upload an image and hear the AI prediction.</p>
+
+<input type="file" id="imageInput" accept="image/*">
+
+<br>
+
+<img id="preview" alt="Uploaded image">
+
+<br>
+
+<button id="predictBtn" disabled>Predict Image</button>
+<button id="speakBtn" disabled>🔊 Speak Again</button>
+<button id="stopBtn">⏹ Stop Voice</button>
+
+<p id="status">Loading AI Model...</p>
+
+<div id="result"></div>
+<div id="output"></div>
+
+</div>
+
+<script>
+
+// YOUR NEW TEACHABLE MACHINE MODEL URL
+const MODEL_URL =
+"https://teachablemachine.withgoogle.com/models/zkMrhUuhp/";
+
+// Ignore unwanted class
+const IGNORE_CLASSES = [
+    "no class",
+    "no_class",
+    "noclass"
+];
+
+// Minimum confidence for a valid prediction
+const MIN_CONFIDENCE = 0.50;
+
+let model;
+let selectedImage = null;
+let voiceText = "";
+
+const imageInput = document.getElementById("imageInput");
+const preview = document.getElementById("preview");
+const predictBtn = document.getElementById("predictBtn");
+const speakBtn = document.getElementById("speakBtn");
+const stopBtn = document.getElementById("stopBtn");
+const statusText = document.getElementById("status");
+const result = document.getElementById("result");
+const output = document.getElementById("output");
+
+// Check unwanted class
+function isIgnored(name) {
+    const cleanName = name.toLowerCase()
+        .trim()
+        .replace(/[_-]/g, " ")
+        .replace(/\s+/g, " ");
+
+    return IGNORE_CLASSES.includes(cleanName);
+}
+
+// Load model
+async function loadModel() {
+    try {
+        model = await tmImage.load(
+            MODEL_URL + "model.json",
+            MODEL_URL + "metadata.json"
+        );
+
+        statusText.innerText = "AI Model Loaded Successfully!";
+        predictBtn.disabled = false;
+
+    } catch(error) {
+        console.error(error);
+        statusText.innerText =
+            "Model loading failed. Check model URL and internet.";
+    }
+}
+
+// Upload image
+imageInput.addEventListener("change", function(event) {
+    const file = event.target.files[0];
+
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+        statusText.innerText = "Please select an image.";
+        return;
+    }
+
+    window.speechSynthesis.cancel();
+
+    const reader = new FileReader();
+
+    reader.onload = function(e) {
+        preview.onload = function() {
+            selectedImage = preview;
+            preview.style.display = "block";
+
+            result.innerText = "";
+            output.innerHTML = "";
+            voiceText = "";
+
+            speakBtn.disabled = true;
+
+            statusText.innerText =
+                "Image uploaded. Click Predict Image.";
+        };
+
+        preview.src = e.target.result;
+    };
+
+    reader.readAsDataURL(file);
+});
+
+// Predict image
+predictBtn.addEventListener("click", async function() {
+
+    if (!model || !selectedImage) {
+        statusText.innerText = "Please upload an image first.";
+        return;
+    }
+
+    predictBtn.disabled = true;
+    speakBtn.disabled = true;
+
+    window.speechSynthesis.cancel();
+
+    result.innerText = "";
+    output.innerHTML = "";
+    voiceText = "";
+
+    statusText.innerText = "Analyzing image...";
+
+    try {
+
+        const predictions = await model.predict(selectedImage);
+
+        // Remove unwanted classes
+        const validPredictions = predictions.filter(
+            item => !isIgnored(item.className)
+        );
+
+        if (validPredictions.length === 0) {
+            statusText.innerText =
+                "No valid categories available.";
+            return;
+        }
+
+        validPredictions.sort(
+            (a, b) => b.probability - a.probability
+        );
+
+        const best = validPredictions[0];
+        const confidence = best.probability * 100;
+
+        // Check confidence
+        if (best.probability < MIN_CONFIDENCE) {
+            result.innerText = "Image not recognized clearly.";
+            voiceText =
+                "Sorry, I could not recognize this image clearly. Please upload another image.";
+
+            statusText.innerText = "Low prediction confidence.";
+            speakBtn.disabled = false;
+            speakResult();
+            return;
+        }
+
+        const percentage = confidence.toFixed(2);
+
+        // Display prediction
+        result.innerText =
+            "Detected Category: " + best.className +
+            "\nConfidence: " + percentage + "%";
+
+        // Voice output
+        voiceText =
+            "Hello! Image analysis completed. " +
+            "The detected category is " +
+            best.className +
+            ". Confidence is " + percentage +
+            " percent.";
+
+        // Display all valid predictions
+        output.innerHTML = "<h3>Prediction Details</h3>";
+
+        validPredictions.forEach(item => {
+
+            const percent =
+                (item.probability * 100).toFixed(2);
+
+            const div = document.createElement("div");
+            div.className = "prediction";
+
+            const label = document.createElement("p");
+            label.innerText =
+                item.className + " : " + percent + "%";
+
+            const bar = document.createElement("div");
+            bar.className = "bar";
+
+            const fill = document.createElement("div");
+            fill.className = "fill";
+            fill.style.width = percent + "%";
+
+            bar.appendChild(fill);
+            div.appendChild(label);
+            div.appendChild(bar);
+
+            output.appendChild(div);
+        });
+
+        statusText.innerText = "Prediction completed successfully!";
+
+        speakBtn.disabled = false;
+
+        // Automatically speak result
+        speakResult();
+
+    } catch(error) {
+        console.error(error);
+        statusText.innerText = "Prediction failed. Try again.";
+    }
+
+    finally {
+        predictBtn.disabled = false;
+    }
+});
+
+// Voice assistant
+function speakResult() {
+
+    if (!voiceText) return;
+
+    window.speechSynthesis.cancel();
+
+    const speech = new SpeechSynthesisUtterance(voiceText);
+
+    speech.lang = "en-IN";
+    speech.rate = 0.9;
+    speech.pitch = 1;
+    speech.volume = 1;
+
+    window.speechSynthesis.speak(speech);
+}
+
+// Speak again
+speakBtn.addEventListener("click", speakResult);
+
+// Stop voice
+stopBtn.addEventListener("click", function() {
+    window.speechSynthesis.cancel();
+});
+
+// Start application
+loadModel();
+
+</script>
+
+</body>
+</html>
